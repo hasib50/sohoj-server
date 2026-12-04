@@ -3,7 +3,7 @@ import multer from "multer";
 import rateLimit from "express-rate-limit";
 import { col } from "../config/db.js";
 import { verifyToken, verifyUser } from "../middleware/auth.js";
-import { runAI } from "../services/gemini.js";
+import { runAI, speak } from "../services/gemini.js";
 import { h, HttpError, cleanText, str, strArr } from "../utils/helpers.js";
 
 const r = Router();
@@ -16,6 +16,7 @@ const upload = multer({
 const limitMsg = (message) => ({ standardHeaders: true, legacyHeaders: false, message: { message } });
 const aiLimit = rateLimit({ windowMs: 60 * 1000, max: 12, ...limitMsg("Too many requests. Please wait a minute.") });
 const guestLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, ...limitMsg("Free try limit reached. Sign in to keep using Sohoj.") });
+const speakLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: 40, ...limitMsg("Audio limit reached. Please try again later.") });
 
 const glossary = (g) =>
   Array.isArray(g) ? g.map((x) => ({ term: str(x?.term, 60), meaning: str(x?.meaning, 160) })).filter((x) => x.term && x.meaning).slice(0, 6) : [];
@@ -64,6 +65,13 @@ r.post("/describe", aiLimit, verifyToken, verifyUser, upload.single("image"), h(
     simplified: "", imageDescription: str(out.imageDescription, 4000), visibleText: str(out.visibleText, 4000),
     summary: str(out.summary, 600), glossary: [], steps: [], requiredDocs: [], deadlines: [],
   }));
+}));
+
+// Text -> Bangla audio (public, because guests and shared pages also have the Listen button)
+r.post("/speak", speakLimit, h(async (req, res) => {
+  const text = cleanText(req.body.text, 1, 1200);
+  const wav = await speak(text);
+  res.set("Content-Type", "audio/wav").send(wav);
 }));
 
 export default r;

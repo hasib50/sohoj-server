@@ -120,3 +120,67 @@ export async function runAI(kind, { text, level, image } = {}) {
     throw new HttpError(502, "The AI gave an unreadable answer. Please try again.");
   }
 }
+
+// ---------- Text to speech ----------
+function pcmToWav(pcm, rate = 24000) {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8); h.write("fmt ", 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+/** Bangla text -> WAV audio (Buffer), using Gemini TTS. */
+export async function speak(text) {
+  if (process.env.AI_MOCK === "true") throw new HttpError(503, "Audio is not available in mock mode.");
+  if (!process.env.GEMINI_API_KEY) throw new HttpError(503, "AI is not configured on the server (missing GEMINI_API_KEY).");
+
+  const models = [...new Set([process.env.GEMINI_TTS_MODEL, "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"].filter(Boolean))];
+  const call = (model) =>
+    fetch(`${BASE}/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: `Read this aloud clearly and calmly:\n${text}` }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: process.env.GEMINI_TTS_VOICE || "Kore" } } },
+        },
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+
+  let res;
+  let model;
+  try {
+    for (model of models) {
+      res = await call(model);
+      if ([429, 500, 503].includes(res.status)) {
+        await new Promise((r) => setTimeout(r, 1500));
+        res = await call(model);
+      }
+      if (res.status !== 404) break;
+      console.error(`[gemini-tts] model ${model} not available, trying the next one`);
+    }
+  } catch {
+    throw new HttpError(504, "The audio took too long. Please try again.");
+  }
+
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.json())?.error?.message || ""; } catch { /* not JSON */ }
+    console.error(`[gemini-tts] HTTP ${res.status} (model: ${model}) ${detail}`);
+    throw new HttpError(502, "Audio could not be made right now.");
+  }
+
+  const data = await res.json();
+  const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData || p.inline_data);
+  const inline = part?.inlineData || part?.inline_data;
+  if (!inline?.data) {
+    console.error("[gemini-tts] no audio in the response");
+    throw new HttpError(502, "Audio could not be made right now.");
+  }
+  const rate = Number(/rate=(\d+)/.exec(inline.mimeType || inline.mime_type || "")?.[1]) || 24000;
+  return pcmToWav(Buffer.from(inline.data, "base64"), rate);
+}
