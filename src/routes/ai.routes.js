@@ -15,7 +15,7 @@ const upload = multer({
 });
 const limitMsg = (message) => ({ standardHeaders: true, legacyHeaders: false, message: { message } });
 const aiLimit = rateLimit({ windowMs: 60 * 1000, max: 12, ...limitMsg("Too many requests. Please wait a minute.") });
-const guestLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, ...limitMsg("Free try limit reached. Sign in to keep using Sohoj.") });
+const guestLimit = rateLimit({ windowMs: 24 * 60 * 60 * 1000, max: 3, ...limitMsg("You have used your 3 free tries for today. Sign in to keep using Sohoj.") });
 const speakLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: 40, ...limitMsg("Audio limit reached. Please try again later.") });
 
 const glossary = (g) =>
