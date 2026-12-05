@@ -8,6 +8,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "seed": "node src/scripts/seed.js",
+    "seed-users": "node src/scripts/seedUsers.js",
     "make-admin": "node src/scripts/makeAdmin.js"
   },
   "engines": { "node": ">=18.18" },
